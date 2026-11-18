@@ -65,6 +65,18 @@
     }
   },
   "entity": {
+    "event": {
+      "vantage": {
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "press": "Press",
+              "release": "Release"
+            }
+          }
+        }
+      }
+    },
     "climate": {
       "vantage": {
         "state_attributes": {

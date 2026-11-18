@@ -1,5 +1,10 @@
 {
   "entity": {
+    "button": {
+      "vantage": {
+        "default": "mdi:gesture-tap-button"
+      }
+    },
     "climate": {
       "vantage": {
         "state_attributes": {
@@ -12,6 +17,11 @@
             }
           }
         }
+      }
+    },
+    "event": {
+      "vantage": {
+        "default": "mdi:gesture-tap-button"
       }
     },
     "light": {

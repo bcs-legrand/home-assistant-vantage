@@ -12,7 +12,7 @@ from aiovantage.errors import (
     LoginRequiredError,
 )
 from aiovantage.events import ObjectAdded, ObjectDeleted, ObjectUpdated
-from aiovantage.objects import GMem, SystemObject
+from aiovantage.objects import Button, GMem, Keypad, StationObject, SystemObject
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -153,6 +153,28 @@ class VantageEntity[T: SystemObject](Entity):
             self.controller.subscribe(ObjectDeleted, self._on_object_deleted)
         )
 
+        # Log successful platform registration for keypad controls and triggers.
+        if isinstance(self.parent_obj, Keypad):
+            LOGGER.info(
+                "Added keypad entity %s for button %s on keypad %s",
+                self.entity_id,
+                self.obj.vid,
+                self.parent_obj.vid,
+            )
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        await super().async_will_remove_from_hass()
+
+        # Log removal after Home Assistant has detached the entity from its platform.
+        if isinstance(self.parent_obj, Keypad):
+            LOGGER.info(
+                "Removed keypad entity %s for button %s on keypad %s",
+                self.entity_id,
+                self.obj.vid,
+                self.parent_obj.vid,
+            )
+
     async def async_update(self) -> None:
         """Manually update the entity state, for polling entities."""
         try:
@@ -200,6 +222,92 @@ class VantageEntity[T: SystemObject](Entity):
 
         # Tell HA the state has changed.
         self.async_write_ha_state()
+
+
+def keypad_station_for_button(
+    entry: VantageConfigEntry, button: Button
+) -> Keypad | None:
+    """Return the keypad station that owns a button, if it is in this project."""
+    station = entry.runtime_data.client.stations.get(button.parent.vid)
+    return station if isinstance(station, Keypad) else None
+
+
+def add_keypad_button_entities_from_controller(
+    entry: VantageConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+    entity_cls: type["VantageKeypadButtonEntity"],
+) -> None:
+    """Add entities only for buttons whose parent is a Vantage keypad station."""
+    vantage = entry.runtime_data.client
+
+    def add_buttons(buttons: Iterable[Button]) -> None:
+        # A parent station may arrive after its buttons during parallel refresh.
+        entities = []
+        for button in buttons:
+            station = keypad_station_for_button(entry, button)
+            if station is None:
+                LOGGER.debug(
+                    "Deferring keypad entity for button %s until station %s is loaded",
+                    button.vid,
+                    button.parent.vid,
+                )
+                continue
+
+            try:
+                entities.append(entity_cls(entry, vantage.buttons, button))
+            except Exception:
+                LOGGER.exception(
+                    "Failed to create keypad entity for button %s on station %s",
+                    button.vid,
+                    station.vid,
+                )
+                raise
+
+        if not entities:
+            return
+
+        try:
+            async_add_entities(entities)
+        except Exception:
+            LOGGER.exception("Failed to add entities for Vantage keypad buttons")
+            raise
+
+        # Entity lifecycle logging records completed additions after HA assigns entity IDs.
+        LOGGER.debug("Queued %d keypad button entities", len(entities))
+
+    # Register the current inventory and subscribe for future button additions.
+    add_buttons(vantage.buttons)
+
+    def on_button_added(event: ObjectAdded[Button]) -> None:
+        add_buttons([event.obj])
+
+    entry.async_on_unload(vantage.buttons.subscribe(ObjectAdded, on_button_added))
+
+    # Retry buttons skipped earlier if their keypad station is discovered later.
+    def on_station_added(event: ObjectAdded[StationObject]) -> None:
+        add_buttons(
+            button for button in vantage.buttons if button.parent.vid == event.obj.vid
+        )
+
+    entry.async_on_unload(vantage.stations.subscribe(ObjectAdded, on_station_added))
+
+
+class VantageKeypadButtonEntity(VantageEntity[Button]):
+    """Base entity for keypad buttons, attached to their parent keypad device."""
+
+    def __init__(
+        self,
+        entry: VantageConfigEntry,
+        controller: Controller[Button],
+        obj: Button,
+    ) -> None:
+        """Initialize a button entity and require a resolved keypad parent."""
+        super().__init__(entry, controller, obj)
+
+        # Requiring a keypad parent prevents future button platforms creating stray devices.
+        if not (station := keypad_station_for_button(entry, obj)):
+            raise ValueError(f"Button {obj.vid} does not belong to a keypad station")
+        self.parent_obj = station
 
 
 class VantageGMemEntity(VantageEntity[GMem]):

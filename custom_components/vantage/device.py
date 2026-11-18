@@ -7,6 +7,7 @@ from aiovantage.controllers import Controller
 from aiovantage.errors import CommandError
 from aiovantage.events import ObjectAdded, ObjectDeleted, ObjectUpdated
 from aiovantage.objects import (
+    Keypad,
     LocationObject,
     Master,
     Parent,
@@ -15,11 +16,30 @@ from aiovantage.objects import (
 )
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 
 from .config_entry import VantageConfigEntry
-from .const import DOMAIN
+from .const import DOMAIN, LOGGER
+
+
+def _remove_button_entities_for_device(hass: HomeAssistant, device_id: str) -> None:
+    """Remove keypad button/event entities before their parent device is removed."""
+    ent_reg = er.async_get(hass)
+
+    # These entity domains are attached to a keypad station and cannot outlive it.
+    try:
+        for entity in er.async_entries_for_device(
+            ent_reg, device_id, include_disabled_entities=True
+        ):
+            if entity.domain in {"button", "event"}:
+                ent_reg.async_remove(entity.entity_id)
+    except Exception:
+        LOGGER.exception(
+            "Failed to remove keypad button/event entities for device %s", device_id
+        )
+        raise
+
 
 # Home Assistant 2026.8 replaced via_device with via_device_id
 # TODO: Drop via_device once hacs.json requires Home Assistant 2026.8.0
@@ -34,12 +54,29 @@ async def add_devices_from_controller[T: SystemObject](
 
     # Register a device in the device registry
     async def add_or_update_device(obj: T) -> None:
-        device_info = vantage_device_info(hass, entry, obj)
-        if isinstance(obj, Master):
-            with contextlib.suppress(CommandError):
-                device_info["sw_version"] = await obj.get_application_version()
+        existed = dev_reg.async_get_device({(DOMAIN, str(obj.vid))}) is not None
+        try:
+            device_info = vantage_device_info(hass, entry, obj)
+            if isinstance(obj, Master):
+                with contextlib.suppress(CommandError):
+                    device_info["sw_version"] = await obj.get_application_version()
 
-        dev_reg.async_get_or_create(config_entry_id=entry.entry_id, **device_info)
+            dev_reg.async_get_or_create(config_entry_id=entry.entry_id, **device_info)
+        except Exception:
+            LOGGER.exception(
+                "Failed to register Vantage device %s (VID %s)", obj.name, obj.vid
+            )
+            raise
+
+        if isinstance(obj, Keypad):
+            if existed:
+                LOGGER.debug(
+                    "Updated Vantage keypad device %s (VID %s)", obj.name, obj.vid
+                )
+            else:
+                LOGGER.info(
+                    "Added Vantage keypad device %s (VID %s)", obj.name, obj.vid
+                )
 
     # Add devices for all objects currently known by this controller
     for obj in controller:
@@ -60,7 +97,23 @@ async def add_devices_from_controller[T: SystemObject](
     # Remove devices when objects are deleted
     def on_device_deleted(event: ObjectDeleted[T]) -> None:
         if device := dev_reg.async_get_device({(DOMAIN, str(event.obj.vid))}):
-            dev_reg.async_remove_device(device.id)
+            # Remove keypad controls/triggers first so the registry has no orphaned children.
+            try:
+                _remove_button_entities_for_device(hass, device.id)
+                dev_reg.async_remove_device(device.id)
+            except Exception:
+                LOGGER.exception(
+                    "Failed to remove Vantage device %s (VID %s)",
+                    event.obj.name,
+                    event.obj.vid,
+                )
+                raise
+            if isinstance(event.obj, Keypad):
+                LOGGER.info(
+                    "Removed Vantage keypad device %s (VID %s)",
+                    event.obj.name,
+                    event.obj.vid,
+                )
 
     entry.async_on_unload(controller.subscribe(ObjectDeleted, on_device_deleted))
 
@@ -75,7 +128,20 @@ def async_cleanup_devices(hass: HomeAssistant, entry: VantageConfigEntry) -> Non
         device_id = next(x[1] for x in device.identifiers if x[0] == DOMAIN)
         vantage_id = int(device_id.split(":")[0])
         if vantage_id not in vantage:
-            dev_reg.async_remove_device(device.id)
+            # Clean up keypad entities attached to stale devices during integration setup.
+            try:
+                _remove_button_entities_for_device(hass, device.id)
+                dev_reg.async_remove_device(device.id)
+            except Exception:
+                LOGGER.exception(
+                    "Failed to remove stale Vantage device %s (VID %s)",
+                    device.name,
+                    vantage_id,
+                )
+                raise
+            LOGGER.info(
+                "Removed stale Vantage device %s (VID %s)", device.name, vantage_id
+            )
 
 
 async def async_setup_devices(hass: HomeAssistant, entry: VantageConfigEntry) -> None:
