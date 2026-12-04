@@ -99,6 +99,27 @@ Vantage *Blind*, *BlindGroup*, *QISBlind*, *QubeBlind*, *RelayBlind*, *Somfy.RS-
 
 Vantage *DryContact* objects (motion sensors, etc) will appear as binary sensors in Home Assistant.
 
+### Keypad events
+
+Each Vantage keypad button has an event entity under its keypad device. It
+advertises `press` and `release` and changes its timestamp when the controller
+reports a change to the button's down/up state. Use an event entity trigger
+with the desired event type in an automation. These requested event types are
+non-standard Home Assistant button event types.
+
+The entity's unique ID is the Vantage button ID; its device identifies the
+keypad station. The state attributes `button_id`, `button_name`,
+`button_position`, `button_text1`, `button_text2`, `station_id`, and
+`station_name` provide current button details while available, even before the first event.
+They are not retained in recorder history. Metadata-only updates do not change
+the event timestamp.
+
+Vantage status does not identify whether a change came from a physical press or
+a synthetic command. A reconnect or programming refresh can also report a
+changed state. Identical repeated statuses are suppressed, so these entities
+do not guarantee physical-only or exactly-once delivery. The legacy bus events
+documented below remain available unchanged.
+
 ### Sensors
 
 Vantage *AnemoSensor* (wind speed), *LightSensor*, *Temperature*, and *OmniSensor* objects will appear as sensors in Home Assistant.

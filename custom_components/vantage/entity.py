@@ -295,6 +295,9 @@ def add_keypad_button_entities_from_controller(
 class VantageKeypadButtonEntity(VantageEntity[Button]):
     """Base entity for keypad buttons, attached to their parent keypad device."""
 
+    # Construction below guarantees that keypad entities always have a keypad parent.
+    parent_obj: Keypad
+
     def __init__(
         self,
         entry: VantageConfigEntry,
