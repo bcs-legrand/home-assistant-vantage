@@ -41,9 +41,21 @@ def _remove_button_entities_for_device(hass: HomeAssistant, device_id: str) -> N
         raise
 
 
-# Home Assistant 2026.8 replaced via_device with via_device_id
-# TODO: Drop via_device once hacs.json requires Home Assistant 2026.8.0
+# Home Assistant 2026.8 introduced scoped lookups and replaced via_device.
+# TODO: Drop legacy registry support once hacs.json requires Home Assistant 2026.8.0
 USE_VIA_DEVICE_ID = hasattr(dr.DeviceRegistry, "async_get_device_by_identifier")
+
+
+def async_get_vantage_device(
+    dev_reg: dr.DeviceRegistry, entry: VantageConfigEntry, identifier: str
+) -> dr.DeviceEntry | None:
+    """Look up a Vantage device owned by this config entry."""
+    if USE_VIA_DEVICE_ID:
+        return dev_reg.async_get_device_by_identifier(
+            (DOMAIN, identifier), entry.entry_id
+        )
+
+    return dev_reg.async_get_device({(DOMAIN, identifier)})
 
 
 async def add_devices_from_controller[T: SystemObject](
@@ -54,7 +66,7 @@ async def add_devices_from_controller[T: SystemObject](
 
     # Register a device in the device registry
     async def add_or_update_device(obj: T) -> None:
-        existed = dev_reg.async_get_device({(DOMAIN, str(obj.vid))}) is not None
+        existed = async_get_vantage_device(dev_reg, entry, str(obj.vid)) is not None
         try:
             device_info = vantage_device_info(hass, entry, obj)
             if isinstance(obj, Master):
@@ -96,7 +108,7 @@ async def add_devices_from_controller[T: SystemObject](
 
     # Remove devices when objects are deleted
     def on_device_deleted(event: ObjectDeleted[T]) -> None:
-        if device := dev_reg.async_get_device({(DOMAIN, str(event.obj.vid))}):
+        if device := async_get_vantage_device(dev_reg, entry, str(event.obj.vid)):
             # Remove keypad controls/triggers first so the registry has no orphaned children.
             try:
                 _remove_button_entities_for_device(hass, device.id)
@@ -171,9 +183,7 @@ def via_device_info(
 
     # Link by registry id, leaving the link unset until the parent is registered
     dev_reg = dr.async_get(hass)
-    if parent := dev_reg.async_get_device_by_identifier(
-        (DOMAIN, identifier), entry.entry_id
-    ):
+    if parent := async_get_vantage_device(dev_reg, entry, identifier):
         return DeviceInfo(via_device_id=parent.id)
 
     return DeviceInfo()

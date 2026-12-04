@@ -9,6 +9,7 @@ from aiovantage.errors import (
     ClientConnectionError,
     InvalidObjectError,
     LoginFailedError,
+    NotConfiguredError,
 )
 import pytest
 from pytest_homeassistant_custom_component.common import (
@@ -179,6 +180,7 @@ async def test_set_color_temp_when_off(
     [
         (ClientConnectionError("Connection lost"), STATE_ON),
         (InvalidObjectError("Invalid object"), STATE_UNAVAILABLE),
+        (NotConfiguredError('"Not Configured"'), STATE_ON),
     ],
 )
 @pytest.mark.parametrize("init_integration", [Platform.LIGHT], indirect=True)

@@ -25,6 +25,12 @@ The features of this integration include:
 
 This integration supports Home Assistant versions from the last six months. If you run an older version, you can install an older release through HACS.
 
+On Home Assistant 2026.8 and newer, device lookups and parent links are scoped to
+the integration entry, so controllers with overlapping Vantage IDs remain
+separate. Older Home Assistant versions use the legacy registry API. Existing
+device identifiers and entity unique IDs are unchanged; no reconfiguration is
+needed for this registry update.
+
 If your Vantage controller requires authentication (most do by default) you'll need to know a username and password to continue.
 
 If you don't know your username and password, you can reset the password for the *administrator* user if you have physical access to the controller. When resetting your password, it will revert to the serial number of your controller. Alternatively, if you are working with a Vantage dealer, they can provide these credentials.

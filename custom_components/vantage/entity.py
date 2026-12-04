@@ -23,7 +23,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .config_entry import VantageConfigEntry
 from .const import DOMAIN, LOGGER
-from .device import vantage_device_info, via_device_info
+from .device import async_get_vantage_device, vantage_device_info, via_device_info
 
 
 def add_entities_from_controller[T: SystemObject](
@@ -196,7 +196,7 @@ class VantageEntity[T: SystemObject](Entity):
 
         # If this object owns a device, update it in the device registry.
         dev_reg = dr.async_get(self.hass)
-        if dev_reg.async_get_device({(DOMAIN, str(self.obj.vid))}):
+        if async_get_vantage_device(dev_reg, self.entry, str(self.obj.vid)):
             if self.registry_entry and self.registry_entry.config_entry_id:
                 dev_reg.async_get_or_create(
                     config_entry_id=self.registry_entry.config_entry_id,
@@ -217,7 +217,7 @@ class VantageEntity[T: SystemObject](Entity):
 
         # If this object owns a device, remove it from the device registry.
         dev_reg = dr.async_get(self.hass)
-        if device := dev_reg.async_get_device({(DOMAIN, str(self.obj.vid))}):
+        if device := async_get_vantage_device(dev_reg, self.entry, str(self.obj.vid)):
             dev_reg.async_remove_device(device.id)
 
         # Tell HA the state has changed.

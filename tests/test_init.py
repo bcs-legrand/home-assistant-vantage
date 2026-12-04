@@ -1,7 +1,7 @@
 """Tests for setting up the Vantage InFusion integration."""
 
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from aiovantage import Vantage
 from aiovantage.errors import ClientConnectionError, LoginFailedError
@@ -16,6 +16,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vantage.const import DOMAIN
+from custom_components.vantage.device import async_get_vantage_device, via_device_info
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -213,3 +214,95 @@ async def test_dynamic_devices(
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("controller_name", "source_vid", "vid", "parent_vid"),
+    [("loads", 10, 18, 3), ("modules", 3, 5, 1)],
+)
+async def test_device_registry_entry_isolation(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_vantage: Vantage,
+    mock_config_entry: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    controller_name: str,
+    source_vid: int,
+    vid: int,
+    parent_vid: int,
+) -> None:
+    """Keep matching VIDs on another controller isolated throughout the lifecycle."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id="other-controller")
+    other_entry.add_to_hass(hass)
+    other_devices = [
+        device_registry.async_get_or_create(
+            config_entry_id=other_entry.entry_id,
+            identifiers={(DOMAIN, str(device_vid))},
+            name=f"Other device {device_vid}",
+        )
+        for device_vid in (1, 3, vid)
+    ]
+    monkeypatch.setattr(
+        device_registry,
+        "async_get_device",
+        Mock(side_effect=AssertionError("Deprecated device lookup called")),
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    master = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "1"), mock_config_entry.entry_id
+    )
+    variables = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "1:variables"), mock_config_entry.entry_id
+    )
+    assert master
+    assert variables
+    assert variables.via_device_id == master.id
+
+    controller = getattr(mock_vantage, controller_name)
+    obj = replace(controller[source_vid], vid=vid, name="New device")
+    controller.emit(ObjectAdded(obj))
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(vid)), mock_config_entry.entry_id
+    )
+    parent = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(parent_vid)), mock_config_entry.entry_id
+    )
+    assert device
+    assert parent
+    assert device.via_device_id == parent.id
+
+    obj.d_name = "Renamed device"
+    controller.emit(ObjectUpdated(obj, ["d_name"]))
+    await hass.async_block_till_done()
+    updated = device_registry.async_get(device.id)
+    assert updated
+    assert updated.name == "Renamed device"
+    assert updated.via_device_id == parent.id
+
+    controller.emit(ObjectDeleted(obj))
+    await hass.async_block_till_done()
+    assert device_registry.async_get(device.id) is None
+    for other in other_devices:
+        assert device_registry.async_get(other.id) == other
+
+
+async def test_legacy_device_registry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Retain device lookups and parent links on Home Assistant before 2026.8."""
+    registry = Mock(spec=["async_get_device"])
+    with patch("custom_components.vantage.device.USE_VIA_DEVICE_ID", False):
+        assert (
+            async_get_vantage_device(registry, mock_config_entry, "3")
+            is registry.async_get_device.return_value
+        )
+        assert via_device_info(hass, mock_config_entry, "1") == {
+            "via_device": (DOMAIN, "1")
+        }
+
+    registry.async_get_device.assert_called_once_with({(DOMAIN, "3")})
