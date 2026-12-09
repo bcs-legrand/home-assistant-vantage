@@ -35,6 +35,7 @@ class VantageButtonEventEntity(  # pyright: ignore[reportIncompatibleVariableOve
 
     _attr_device_class = EventDeviceClass.BUTTON
     _attr_event_types = ["press", "release"]
+    _attr_entity_registry_visible_default = False
 
     # These discovery details are useful to consumers but need not fill HA history.
     _unrecorded_attributes = frozenset(
