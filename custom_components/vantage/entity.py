@@ -242,7 +242,7 @@ def add_keypad_button_entities_from_controller(
 
     def add_buttons(buttons: Iterable[Button]) -> None:
         # A parent station may arrive after its buttons during parallel refresh.
-        entities = []
+        entities: list[VantageKeypadButtonEntity] = []
         for button in buttons:
             station = keypad_station_for_button(entry, button)
             if station is None:
@@ -297,6 +297,18 @@ class VantageKeypadButtonEntity(VantageEntity[Button]):
 
     # Construction below guarantees that keypad entities always have a keypad parent.
     parent_obj: Keypad
+
+    @property
+    @override
+    def name(self) -> str:
+        """Use the first button label as the Home Assistant display name."""
+        return self.obj.text1 or self.obj.name
+
+    @property
+    @override
+    def suggested_object_id(self) -> str:
+        """Keep entity IDs based on the Vantage button name."""
+        return self.obj.name
 
     def __init__(
         self,

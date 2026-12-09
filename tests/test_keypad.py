@@ -69,6 +69,14 @@ async def test_keypad_owns_button_and_event_entities(
     assert keypad.serial_number == "87654321"
     assert button_entity.device_id == keypad.id
     assert event_entity.device_id == keypad.id
+    assert button_entity.entity_id.endswith("kitchen_button")
+    assert event_entity.entity_id.endswith("kitchen_button")
+    assert hass.states.get(button_entity.entity_id).attributes["friendly_name"].endswith(
+        " All"
+    )
+    assert hass.states.get(event_entity.entity_id).attributes["friendly_name"].endswith(
+        " All"
+    )
 
     # Incoming controller state drives the event entity's advertised event type.
     button = mock_vantage.buttons[61]
@@ -204,6 +212,7 @@ async def test_keypad_metadata_updates_do_not_create_button_events(
     entity = _keypad_entity(
         entity_registry, mock_config_entry.entry_id, EVENT_DOMAIN, 61
     )
+    original_entity_id = entity.entity_id
     # Metadata-only state writes must not activate HA's event trigger.
     action = Mock()
     trigger = EventReceivedTrigger(
@@ -241,6 +250,8 @@ async def test_keypad_metadata_updates_do_not_create_button_events(
     assert updated.attributes["button_position"] == 3
     assert updated.attributes["button_text1"] == "New"
     assert updated.attributes["station_name"] == "Renamed Keypad"
+    assert updated.attributes["friendly_name"].endswith(" New")
+    assert entity.entity_id == original_entity_id
     assert not pressed and not released
     assert action.call_count == 1
 
