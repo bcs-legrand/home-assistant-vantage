@@ -107,6 +107,10 @@ Vantage *DryContact* objects (motion sensors, etc) will appear as binary sensors
 
 ### Keypad events
 
+Keypad button and event entities display the button's `text1` and `text2`
+engraving when available, falling back to its Vantage name. Entity IDs are
+generated from the Vantage name when available.
+
 Each Vantage keypad button has an event entity under its keypad device. It
 advertises `press` and `release` and changes its timestamp when the controller
 reports a change to the button's down/up state. Use an event entity trigger

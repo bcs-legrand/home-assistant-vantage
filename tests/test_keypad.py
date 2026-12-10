@@ -71,12 +71,11 @@ async def test_keypad_owns_button_and_event_entities(
     assert event_entity.device_id == keypad.id
     assert button_entity.entity_id.endswith("kitchen_button")
     assert event_entity.entity_id.endswith("kitchen_button")
-    assert hass.states.get(button_entity.entity_id).attributes["friendly_name"].endswith(
-        " All"
-    )
-    assert hass.states.get(event_entity.entity_id).attributes["friendly_name"].endswith(
-        " All"
-    )
+    button_state = hass.states.get(button_entity.entity_id)
+    event_state = hass.states.get(event_entity.entity_id)
+    assert button_state and event_state
+    assert button_state.attributes["friendly_name"] == "Kitchen Keypad All On"
+    assert event_state.attributes["friendly_name"] == "Kitchen Keypad All On"
 
     # Incoming controller state drives the event entity's advertised event type.
     button = mock_vantage.buttons[61]
@@ -99,6 +98,46 @@ async def test_keypad_owns_button_and_event_entities(
             blocking=True,
         )
     press_and_release.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("name", "text1", "text2", "expected_name", "expected_id"),
+    [
+        ("Kitchen Button", "All", "On", "All On", "kitchen_button"),
+        ("Kitchen Button", "All ", "On", "All On", "kitchen_button"),
+        ("Kitchen Button", "All", " On", "All On", "kitchen_button"),
+        ("Kitchen Button", "All", "", "All", "kitchen_button"),
+        ("Kitchen Button", "", "On", "On", "kitchen_button"),
+        ("Kitchen Button", "", "", "Kitchen Button", "kitchen_button"),
+        ("Kitchen Button", " ", "On", "On", "kitchen_button"),
+        ("Kitchen Button", "", " ", "Kitchen Button", "kitchen_button"),
+        ("", "All", "On", "All On", "all_on"),
+    ],
+)
+async def test_keypad_button_names(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_vantage: Vantage,
+    mock_config_entry: MockConfigEntry,
+    name: str,
+    text1: str,
+    text2: str,
+    expected_name: str,
+    expected_id: str,
+) -> None:
+    """Use engraving for display and the Vantage name for the entity ID."""
+    button = mock_vantage.buttons[61]
+    button.name = name
+    button.text1 = text1
+    button.text2 = text2
+    await setup_integration(hass, mock_config_entry)
+
+    for domain in (BUTTON_DOMAIN, EVENT_DOMAIN):
+        entity = _keypad_entity(entity_registry, mock_config_entry.entry_id, domain, 61)
+        state = hass.states.get(entity.entity_id)
+        assert state
+        assert state.attributes["friendly_name"] == f"Kitchen Keypad {expected_name}"
+        assert entity.entity_id.endswith(f"_{expected_id}")
 
 
 async def test_keypad_status_events_include_discoverable_metadata(
@@ -236,8 +275,11 @@ async def test_keypad_metadata_updates_do_not_create_button_events(
     button = mock_vantage.buttons[61]
     button.name = "Renamed Button"
     button.text1 = "New"
+    button.text2 = "Label"
     button.parent = Parent(vid=4, position=3)
-    mock_vantage.buttons.emit(ObjectUpdated(button, ["name", "text1", "parent"]))
+    mock_vantage.buttons.emit(
+        ObjectUpdated(button, ["name", "text1", "text2", "parent"])
+    )
     station = mock_vantage.stations[4]
     station.name = "Renamed Keypad"
     mock_vantage.stations.emit(ObjectUpdated(station, ["name"]))
@@ -250,9 +292,24 @@ async def test_keypad_metadata_updates_do_not_create_button_events(
     assert updated.attributes["button_position"] == 3
     assert updated.attributes["button_text1"] == "New"
     assert updated.attributes["station_name"] == "Renamed Keypad"
-    assert updated.attributes["friendly_name"].endswith(" New")
+    assert updated.attributes["friendly_name"].endswith(" New Label")
     assert entity.entity_id == original_entity_id
     assert not pressed and not released
+    assert action.call_count == 1
+
+    button.text2 = "Scene"
+    mock_vantage.buttons.emit(ObjectUpdated(button, ["text2"]))
+    await hass.async_block_till_done()
+    updated = hass.states.get(entity.entity_id)
+    assert updated and updated.state == previous.state
+    assert updated.attributes["friendly_name"].endswith(" New Scene")
+    button_entity = _keypad_entity(
+        entity_registry, mock_config_entry.entry_id, BUTTON_DOMAIN, 61
+    )
+    button_state = hass.states.get(button_entity.entity_id)
+    assert button_state and button_state.attributes["friendly_name"].endswith(
+        " New Scene"
+    )
     assert action.call_count == 1
 
     # An unknown state is not a physical release and must not invent an event.

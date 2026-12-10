@@ -301,14 +301,20 @@ class VantageKeypadButtonEntity(VantageEntity[Button]):
     @property
     @override
     def name(self) -> str:
-        """Use the first button label as the Home Assistant display name."""
-        return self.obj.text1 or self.obj.name
+        """Use the button engraving as the Home Assistant display name."""
+        text1, text2 = self.obj.text1, self.obj.text2
+        if not text1.strip():
+            return text2 if text2.strip() else self.obj.name
+        if not text2.strip():
+            return text1
+        separator = "" if text1[-1].isspace() or text2[0].isspace() else " "
+        return f"{text1}{separator}{text2}"
 
     @property
     @override
     def suggested_object_id(self) -> str:
-        """Keep entity IDs based on the Vantage button name."""
-        return self.obj.name
+        """Prefer the Vantage button name for the entity ID."""
+        return self.obj.name or self.name
 
     def __init__(
         self,
